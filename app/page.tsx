@@ -1,684 +1,154 @@
 "use client";
-
 import React, { useState, useRef, useEffect } from "react";
-import {
-  Mic,
-  Square,
-  Upload,
-  FileText,
-  Download,
-  Share2,
-  Crown,
-  Trash2,
-  Plus,
-  Loader2,
-  CheckCircle2,
-} from "lucide-react";
+import { Mic, Square, Upload, Download, Share2, Crown, Trash2, Plus, Loader2 } from "lucide-react";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
-interface InvoiceItem {
-  description: string;
-  quantity: number;
-  unitPrice: number;
-  total: number;
-}
-
-interface InvoiceData {
-  id: string;
-  date: string;
-  businessName: string;
-  clientName: string;
-  currency: string;
-  currencySymbol: string;
-  items: InvoiceItem[];
-  amountPaid: number;
-  paymentStatus: "PAID" | "PARTIAL" | "UNPAID";
-  notes: string;
-}
-
-const FREE_LIMIT = 3;
-
 export default function VoiceBillApp() {
-  const [isRecording, setIsRecording] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [rec, setRec] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [transcript, setTranscript] = useState("");
-  const [manualText, setManualText] = useState("");
-  const [businessName, setBusinessName] = useState("My Business Enterprise");
-  const [invoice, setInvoice] = useState<InvoiceData | null>(null);
-  const [history, setHistory] = useState<InvoiceData[]>([]);
+  const [text, setText] = useState("");
+  const [biz, setBiz] = useState("My Business Ltd");
+  const [inv, setInv] = useState<any>(null);
   const [isPro, setIsPro] = useState(false);
-  const [exportsUsed, setExportsUsed] = useState(0);
-  const [showPaywall, setShowPaywall] = useState(false);
-
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const [used, setUsed] = useState(0);
+  const [paywall, setPaywall] = useState(false);
+  const mr = useRef<MediaRecorder | null>(null);
+  const chunks = useRef<Blob[]>([]);
 
   useEffect(() => {
-    const savedHistory = localStorage.getItem("vb_history");
-    const savedExports = localStorage.getItem("vb_exports");
-    const savedPro = localStorage.getItem("vb_pro");
-    const savedBiz = localStorage.getItem("vb_biz");
-
-    if (savedHistory) setHistory(JSON.parse(savedHistory));
-    if (savedExports) setExportsUsed(Number(savedExports));
-    if (savedPro === "true") setIsPro(true);
-    if (savedBiz) setBusinessName(savedBiz);
+    setUsed(Number(localStorage.getItem("vb_used") || 0));
+    setIsPro(localStorage.getItem("vb_pro") === "true");
+    if (localStorage.getItem("vb_biz")) setBiz(localStorage.getItem("vb_biz")!);
   }, []);
 
-  const saveBusinessName = (name: string) => {
-    setBusinessName(name);
-    localStorage.setItem("vb_biz", name);
-  };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const startRecording = async () => {
+  const runAI = async (audio: Blob | null, txt: string | null) => {
+    setLoading(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
-      audioChunksRef.current = [];
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
-
-      mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, {
-          type: "audio/webm",
-        });
-        await processSubmission(audioBlob, null);
-        stream.getTracks().forEach((track) => track.stop());
-      };
-
-      mediaRecorder.start();
-      setIsRecording(true);
-    } catch (err) {
-      alert("Microphone permission denied or unavailable on this browser.");
-    }
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-    }
-  };
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    await processSubmission(file, null);
-  };
-
-  const handleTextSubmit = async () => {
-    if (!manualText.trim()) return;
-    await processSubmission(null, manualText);
-  };
-
-  const processSubmission = async (
-    audioBlob: Blob | null,
-    text: string | null
-  ) => {
-    setIsProcessing(true);
-    try {
-      const formData = new FormData();
-      if (audioBlob) formData.append("audio", audioBlob, "recording.webm");
-      if (text) formData.append("text", text);
-
-      const res = await fetch("/api/process-voice", {
-        method: "POST",
-        body: formData,
-      });
-
+      const fd = new FormData();
+      if (audio) fd.append("audio", audio, "rec.webm");
+      if (txt) fd.append("text", txt);
+      const res = await fetch("/api/process-voice", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-
       setTranscript(data.transcript);
-
-      const newInvoice: InvoiceData = {
-        id: `INV-${Math.floor(100000 + Math.random() * 900000)}`,
-        date: new Date().toLocaleDateString(),
-        businessName,
-        clientName: data.invoice.clientName || "Valued Customer",
-        currency: data.invoice.currency || "NGN",
-        currencySymbol: data.invoice.currencySymbol || "₦",
-        items: data.invoice.items || [],
-        amountPaid: Number(data.invoice.amountPaid) || 0,
-        paymentStatus: data.invoice.paymentStatus || "UNPAID",
-        notes: data.invoice.notes || "",
-      };
-
-      setInvoice(newInvoice);
-
-      const updatedHistory = [newInvoice, ...history];
-      setHistory(updatedHistory);
-      localStorage.setItem("vb_history", JSON.stringify(updatedHistory));
-    } catch (err: any) {
-      alert(err.message || "Error processing transaction.");
-    } finally {
-      setIsProcessing(false);
-    }
+      setInv({ id: `INV-${Date.now().toString().slice(-5)}`, date: new Date().toLocaleDateString(), ...data.invoice });
+    } catch (e: any) { alert(e.message); }
+    setLoading(false);
   };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const calculateSubtotal = (items: InvoiceItem[]) =>
-    items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
-
-  const updateItem = (
-    index: number,
-    field: keyof InvoiceItem,
-    value: string | number
-  ) => {
-    if (!invoice) return;
-    const updatedItems = [...invoice.items];
-    const item = { ...updatedItems[index], [field]: value };
-    item.total = Number(item.quantity) * Number(item.unitPrice);
-    updatedItems[index] = item;
-    setInvoice({ ...invoice, items: updatedItems });
+  const toggleMic = async () => {
+    if (rec) { mr.current?.stop(); setRec(false); return; }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    mr.current = new MediaRecorder(stream);
+    chunks.current = [];
+    mr.current.ondataavailable = (e) => chunks.current.push(e.data);
+    mr.current.onstop = () => { runAI(new Blob(chunks.current, { type: "audio/webm" }), null); stream.getTracks().forEach((t) => t.stop()); };
+    mr.current.start();
+    setRec(true);
   };
 
-  const addItem = () => {
-    if (!invoice) return;
-    setInvoice({
-      ...invoice,
-      items: [
-        ...invoice.items,
-        { description: "New Item", quantity: 1, unitPrice: 0, total: 0 },
-      ],
-    });
-  };
+  const subtotal = inv?.items?.reduce((s: number, i: any) => s + i.quantity * i.unitPrice, 0) || 0;
 
-  const removeItem = (index: number) => {
-    if (!invoice) return;
-    const updatedItems = invoice.items.filter((_, i) => i !== index);
-    setInvoice({ ...invoice, items: updatedItems });
-  };
-
-  const generatePDF = () => {
-    if (!invoice) return;
-    if (!isPro && exportsUsed >= FREE_LIMIT) {
-      setShowPaywall(true);
-      return;
-    }
-
+  const downloadPDF = () => {
+    if (!isPro && used >= 3) return setPaywall(true);
     const doc = new jsPDF();
-    const subtotal = calculateSubtotal(invoice.items);
-    const balanceDue = Math.max(0, subtotal - invoice.amountPaid);
-
-    doc.setFontSize(22);
-    doc.setTextColor(15, 23, 42);
-    doc.text(invoice.businessName.toUpperCase(), 14, 22);
-
-    doc.setFontSize(10);
-    doc.setTextColor(100);
-    doc.text(`Invoice #: ${invoice.id}`, 14, 30);
-    doc.text(`Date: ${invoice.date}`, 14, 35);
-    doc.text(`Bill To: ${invoice.clientName}`, 14, 42);
-
-    doc.setFontSize(12);
-    doc.setTextColor(
-      invoice.paymentStatus === "PAID" ? 22 : 220,
-      invoice.paymentStatus === "PAID" ? 163 : 38,
-      invoice.paymentStatus === "PAID" ? 74 : 38
-    );
-    doc.text(`STATUS: ${invoice.paymentStatus}`, 150, 22);
-
+    doc.setFontSize(18); doc.text(biz.toUpperCase(), 14, 20);
+    doc.setFontSize(10); doc.text(`${inv.id} | ${inv.date} | Bill To: ${inv.clientName} | Status: ${inv.paymentStatus}`, 14, 28);
     autoTable(doc, {
-      startY: 50,
-      head: [["Item Description", "Qty", "Unit Price", "Total"]],
-      body: invoice.items.map((item) => [
-        item.description,
-        item.quantity.toString(),
-        `${invoice.currency} ${item.unitPrice.toLocaleString()}`,
-        `${invoice.currency} ${(item.quantity * item.unitPrice).toLocaleString()}`,
-      ]),
-      theme: "striped",
-      headStyles: { fillColor: [16, 185, 129] },
+      startY: 35,
+      head: [["Item", "Qty", "Price", "Total"]],
+      body: inv.items.map((i: any) => [i.description, i.quantity, `${inv.currency} ${i.unitPrice}`, `${inv.currency} ${i.quantity * i.unitPrice}`]),
     });
-
-    const finalY = (doc as any).lastAutoTable.finalY + 10;
-
-    doc.setFontSize(11);
-    doc.setTextColor(15, 23, 42);
-    doc.text(`Subtotal: ${invoice.currency} ${subtotal.toLocaleString()}`, 135, finalY);
-    doc.text(`Amount Paid: ${invoice.currency} ${invoice.amountPaid.toLocaleString()}`, 135, finalY + 7);
-    doc.setFontSize(13);
-    doc.text(`Balance Due: ${invoice.currency} ${balanceDue.toLocaleString()}`, 135, finalY + 15);
-
-    if (invoice.notes) {
-      doc.setFontSize(9);
-      doc.setTextColor(100);
-      doc.text(`Notes: ${invoice.notes}`, 14, finalY + 25);
-    }
-
-    if (!isPro) {
-      doc.setFontSize(8);
-      doc.setTextColor(150);
-      doc.text("Generated with VoiceBill — Upgrade to remove watermark", 14, 285);
-    }
-
-    doc.save(`${invoice.id}_${invoice.clientName.replace(/\s+/g, "_")}.pdf`);
-
-    const nextExports = exportsUsed + 1;
-    setExportsUsed(nextExports);
-    localStorage.setItem("vb_exports", nextExports.toString());
+    const y = (doc as any).lastAutoTable.finalY + 10;
+    doc.text(`Total: ${inv.currency} ${subtotal.toLocaleString()} | Paid: ${inv.currency} ${inv.amountPaid} | Balance: ${inv.currency} ${Math.max(0, subtotal - inv.amountPaid)}`, 14, y);
+    if (!isPro) doc.text("Generated with VoiceBill", 14, 285);
+    doc.save(`${inv.id}.pdf`);
+    localStorage.setItem("vb_used", String(used + 1)); setUsed(used + 1);
   };
 
-  const shareToWhatsApp = () => {
-    if (!invoice) return;
-    const subtotal = calculateSubtotal(invoice.items);
-    const balance = Math.max(0, subtotal - invoice.amountPaid);
-
-    const lines = invoice.items
-      .map(
-        (i) =>
-          `• ${i.description} (x${i.quantity}): ${invoice.currency} ${(
-            i.quantity * i.unitPrice
-          ).toLocaleString()}`
-      )
-      .join("\n");
-
-    const message = `*INVOICE ${invoice.id}*\nFrom: *${invoice.businessName}*\nTo: ${invoice.clientName}\nDate: ${invoice.date}\n\n${lines}\n\n*Total:* ${invoice.currency} ${subtotal.toLocaleString()}\n*Paid:* ${invoice.currency} ${invoice.amountPaid.toLocaleString()}\n*Balance Due:* ${invoice.currency} ${balance.toLocaleString()}\nStatus: *${invoice.paymentStatus}*`;
-
-    window.open(`https://wa.me{encodeURIComponent(message)}`, "_blank");
+  const shareWA = () => {
+    const msg = `*${biz} - ${inv.id}*\nClient: ${inv.clientName}\nTotal: ${inv.currency} ${subtotal}\nPaid: ${inv.currency} ${inv.amountPaid}\nStatus: *${inv.paymentStatus}*`;
+    window.open(`https://wa.me{encodeURIComponent(msg)}`, "_blank");
   };
 
-  const unlockProDemo = () => {
-    setIsPro(true);
-    localStorage.setItem("vb_pro", "true");
-    setShowPaywall(false);
-    alert("Pro Plan Activated! Unlimited watermark-free invoices unlocked.");
+  const payWithPaystack = () => {
+    const email = prompt("Enter your email for receipt:");
+    if (!email || !email.includes("@")) return alert("Enter a valid email.");
+    const PaystackPop = (window as any).PaystackPop;
+    if (!PaystackPop) return alert("Payment loading, try again in 2 seconds.");
+    PaystackPop.setup({
+      key: process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY,
+      email,
+      amount: 3500 * 100,
+      currency: "NGN",
+      ref: `VB_${Date.now()}`,
+      callback: async (res: any) => {
+        const v = await fetch("/api/verify-paystack", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reference: res.reference }) });
+        const d = await v.json();
+        if (d.verified) { setIsPro(true); localStorage.setItem("vb_pro", "true"); setPaywall(false); alert("Pro Unlocked!"); }
+      },
+    }).openIframe();
   };
-
-  const totalRevenue = history.reduce(
-    (acc, inv) => acc + calculateSubtotal(inv.items),
-    0
-  );
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   return (
-    <main className="max-w-4xl mx-auto px-4 py-8">
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-6 mb-8">
-        <div>
-          <h1 className="text-2xl font-bold text-emerald-400 flex items-center gap-2">
-            <FileText className="w-7 h-7" /> VoiceBill
-          </h1>
-          <p className="text-slate-400 text-sm">
-            Speak your sale. Download an instant PDF invoice &amp; receipt.
-          </p>
-        </div>
+    <main className="max-w-3xl mx-auto p-4 space-y-6">
+      <div className="flex justify-between items-center border-b border-slate-800 pb-4">
+        <h1 className="text-xl font-bold text-emerald-400">VoiceBill</h1>
+        <button onClick={() => setPaywall(true)} className="px-3 py-1.5 rounded bg-amber-500 text-slate-950 text-xs font-bold flex items-center gap-1">
+          <Crown className="w-3.5 h-3.5" /> {isPro ? "PRO" : `Upgrade (${Math.max(0, 3 - used)} left)`}
+        </button>
+      </div>
 
-        <div>
-          {isPro ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold">
-              <Crown className="w-4 h-4" /> PRO UNLIMITED
-            </span>
-          ) : (
-            <button
-              onClick={() => setShowPaywall(true)}
-              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs flex items-center gap-1.5 transition"
-            >
-              <Crown className="w-4 h-4" /> Upgrade ({Math.max(0, FREE_LIMIT - exportsUsed)} free left)
-            </button>
-          )}
-        </div>
-      </header>
+      <input value={biz} onChange={(e) => { setBiz(e.target.value); localStorage.setItem("vb_biz", e.target.value); }} className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-sm" placeholder="Your Business Name" />
 
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-        <div className="md:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <label className="block text-xs text-slate-400 mb-1">
-            Your Business / Brand Name (Appears on Invoice)
-          </label>
-          <input
-            type="text"
-            value={businessName}
-            onChange={(e) => saveBusinessName(e.target.value)}
-            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
-            placeholder="e.g. Chinedu Building Materials Ltd"
-          />
-        </div>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-center">
-          <span className="text-xs text-slate-400">
-            Tracked Sales ({history.length} Invoices)
-          </span>
-          <span className="text-2xl font-bold text-white mt-1">
-            {totalRevenue.toLocaleString()}
-          </span>
-        </div>
-      </section>
-
-      <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 mb-8">
-        <h2 className="text-base font-semibold text-white mb-2">
-          Record or Describe Your Transaction
-        </h2>
-        <p className="text-xs text-slate-400 mb-5">
-          Example: &ldquo;Sold 5 bags of Dangote cement at 8,500 Naira each and 2 trips of sharp sand at 45,000 to Engr. Musa. He paid 100,000 transfer.&rdquo;
-        </p>
-
-        <div className="flex flex-wrap items-center gap-3 mb-5">
-          {!isRecording ? (
-            <button
-              onClick={startRecording}
-              disabled={isProcessing}
-              className="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm flex items-center gap-2 transition disabled:opacity-50"
-            >
-              <Mic className="w-4 h-4" /> Tap to Speak Sale
-            </button>
-          ) : (
-            <button
-              onClick={stopRecording}
-              className="px-5 py-3 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-semibold text-sm flex items-center gap-2 animate-pulse"
-            >
-              <Square className="w-4 h-4" /> Stop &amp; Generate Invoice
-            </button>
-          )}
-
-          <label className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium flex items-center gap-2 cursor-pointer transition">
-            <Upload className="w-4 h-4" /> Upload Audio
-            <input
-              type="file"
-              accept="audio/*"
-              onChange={handleFileUpload}
-              className="hidden"
-            />
+      <div className="bg-slate-900 p-5 rounded-xl border border-slate-800 space-y-4">
+        <div className="flex gap-3">
+          <button onClick={toggleMic} className={`px-4 py-2.5 rounded-lg font-bold text-sm flex items-center gap-2 ${rec ? "bg-red-500 text-white" : "bg-emerald-500 text-slate-950"}`}>
+            {rec ? <><Square className="w-4 h-4" /> Stop</> : <><Mic className="w-4 h-4" /> Speak Sale</>}
+          </button>
+          <label className="px-4 py-2.5 rounded-lg bg-slate-800 text-sm flex items-center gap-2 cursor-pointer">
+            <Upload className="w-4 h-4" /> Audio <input type="file" accept="audio/*" hidden onChange={(e) => e.target.files?.[0] && runAI(e.target.files[0], null)} />
           </label>
         </div>
-
         <div className="flex gap-2">
-          <input
-            type="text"
-            value={manualText}
-            onChange={(e) => setManualText(e.target.value)}
-            placeholder="Or type it quickly here..."
-            className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
-          />
-          <button
-            onClick={handleTextSubmit}
-            disabled={isProcessing || !manualText.trim()}
-            className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm font-medium disabled:opacity-50"
-          >
-            Generate
-          </button>
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Or type: Sold 5 bags cement at 8500 to Musa..." className="flex-1 bg-slate-950 border border-slate-700 rounded p-2 text-sm" />
+          <button onClick={() => runAI(null, text)} className="px-4 py-2 bg-slate-800 rounded text-sm">Go</button>
         </div>
+        {loading && <p className="text-emerald-400 text-xs flex items-center gap-1"><Loader2 className="w-4 h-4 animate-spin" /> Processing...</p>}
+        {transcript && <p className="text-xs text-slate-400">Heard: &ldquo;{transcript}&rdquo;</p>}
+      </div>
 
-        {isProcessing && (
-          <div className="mt-4 flex items-center gap-2 text-emerald-400 text-sm">
-            <Loader2 className="w-4 h-4 animate-spin" /> AI is extracting items, prices &amp; balances...
-          </div>
-        )}
-
-        {transcript && !isProcessing && (
-          <div className="mt-4 p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300">
-            <span className="text-slate-500 font-semibold">Heard:</span> &ldquo;{transcript}&rdquo;
-          </div>
-        )}
-      </section>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-      {invoice && (
-        <section className="bg-white text-slate-900 rounded-2xl p-6 shadow-xl mb-8">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4 mb-5">
-            <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-600">
-                Editable Invoice Preview
-              </span>
-              <h3 className="text-xl font-bold text-slate-900">
-                {invoice.businessName}
-              </h3>
-              <p className="text-xs text-slate-500">
-                {invoice.id} • {invoice.date}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={generatePDF}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center gap-1.5"
-              >
-                <Download className="w-4 h-4" /> Download PDF
-              </button>
-              <button
-                onClick={shareToWhatsApp}
-                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center gap-1.5"
-              >
-                <Share2 className="w-4 h-4" /> WhatsApp
-              </button>
+      {inv && (
+        <div className="bg-white text-slate-900 p-5 rounded-xl space-y-4">
+          <div className="flex justify-between items-center">
+            <input value={inv.clientName} onChange={(e) => setInv({ ...inv, clientName: e.target.value })} className="font-bold border-b border-slate-300" />
+            <div className="flex gap-2">
+              <button onClick={downloadPDF} className="px-3 py-1.5 bg-emerald-600 text-white rounded text-xs font-bold flex items-center gap-1"><Download className="w-3.5 h-3.5" /> PDF</button>
+              <button onClick={shareWA} className="px-3 py-1.5 bg-slate-900 text-white rounded text-xs font-bold flex items-center gap-1"><Share2 className="w-3.5 h-3.5" /> WhatsApp</button>
             </div>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">
-                Client Name
-              </label>
-              <input
-                type="text"
-                value={invoice.clientName}
-                onChange={(e) =>
-                  setInvoice({ ...invoice, clientName: e.target.value })
-                }
-                className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
-              />
+          {inv.items.map((item: any, idx: number) => (
+            <div key={idx} className="flex gap-2 items-center">
+              <input value={item.description} onChange={(e) => { const items = [...inv.items]; items[idx].description = e.target.value; setInv({ ...inv, items }); }} className="flex-1 border rounded p-1 text-xs" />
+              <input type="number" value={item.quantity} onChange={(e) => { const items = [...inv.items]; items[idx].quantity = Number(e.target.value); setInv({ ...inv, items }); }} className="w-14 border rounded p-1 text-xs" />
+              <input type="number" value={item.unitPrice} onChange={(e) => { const items = [...inv.items]; items[idx].unitPrice = Number(e.target.value); setInv({ ...inv, items }); }} className="w-24 border rounded p-1 text-xs" />
+              <button onClick={() => setInv({ ...inv, items: inv.items.filter((_: any, i: number) => i !== idx) })} className="text-red-500"><Trash2 className="w-4 h-4" /></button>
             </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">
-                Currency
-              </label>
-              <input
-                type="text"
-                value={invoice.currency}
-                onChange={(e) =>
-                  setInvoice({ ...invoice, currency: e.target.value })
-                }
-                className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">
-                Payment Status
-              </label>
-              <select
-                value={invoice.paymentStatus}
-                onChange={(e) =>
-                  setInvoice({
-                    ...invoice,
-                    paymentStatus: e.target.value as any,
-                  })
-                }
-                className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
-              >
-                <option value="PAID">PAID</option>
-                <option value="PARTIAL">PARTIAL</option>
-                <option value="UNPAID">UNPAID</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="space-y-3 mb-4">
-            <div className="grid grid-cols-12 gap-2 text-xs font-semibold text-slate-500 border-b border-slate-200 pb-2">
-              <div className="col-span-5">Description</div>
-              <div className="col-span-2">Qty</div>
-              <div className="col-span-3">Unit Price</div>
-              <div className="col-span-2 text-right">Action</div>
-            </div>
-
-            {invoice.items.map((item, idx) => (
-              <div key={idx} className="grid grid-cols-12 gap-2 items-center border-b border-slate-100 pb-2">
-                <div className="col-span-5">
-                  <input
-                    type="text"
-                    value={item.description}
-                    onChange={(e) =>
-                      updateItem(idx, "description", e.target.value)
-                    }
-                    className="w-full border border-slate-200 rounded px-2 py-1 text-sm"
-                  />
-                </div>
-                <div className="col-span-2">
-                  <input
-                    type="number"
-                    value={item.quantity}
-                    onChange={(e) =>
-                      updateItem(idx, "quantity", Number(e.target.value))
-                    }
-                    className="w-full border border-slate-200 rounded px-2 py-1 text-sm"
-                  />
-                </div>
-                <div className="col-span-3">
-                  <input
-                    type="number"
-                    value={item.unitPrice}
-                    onChange={(e) =>
-                      updateItem(idx, "unitPrice", Number(e.target.value))
-                    }
-                    className="w-full border border-slate-200 rounded px-2 py-1 text-sm"
-                  />
-                </div>
-                <div className="col-span-2 flex items-center justify-end gap-2">
-                  <span className="text-xs font-semibold">
-                    {(item.quantity * item.unitPrice).toLocaleString()}
-                  </span>
-                  <button
-                    onClick={() => removeItem(idx)}
-                    className="text-rose-500 hover:text-rose-700"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <button
-            onClick={addItem}
-            className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 mb-6"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Line Item
-          </button>
-
-          <div className="flex flex-col items-end space-y-2 border-t border-slate-200 pt-4 text-sm">
-            <div className="flex justify-between w-64">
-              <span className="text-slate-500">Subtotal:</span>
-              <span className="font-semibold">
-                {invoice.currency} {calculateSubtotal(invoice.items).toLocaleString()}
-              </span>
-            </div>
-
-            <div className="flex justify-between items-center w-64">
-              <span className="text-slate-500">Amount Paid:</span>
-              <input
-                type="number"
-                value={invoice.amountPaid}
-                onChange={(e) =>
-                  setInvoice({ ...invoice, amountPaid: Number(e.target.value) })
-                }
-                className="w-28 border border-slate-300 rounded px-2 py-1 text-right font-semibold"
-              />
-            </div>
-
-            <div className="flex justify-between w-64 text-base font-bold text-slate-900 pt-1">
-              <span>Balance Due:</span>
-              <span>
-                {invoice.currency}{" "}
-                {Math.max(
-                  0,
-                  calculateSubtotal(invoice.items) - invoice.amountPaid
-                ).toLocaleString()}
-              </span>
-            </div>
-          </div>
-        </section>
+          ))}
+          <button onClick={() => setInv({ ...inv, items: [...inv.items, { description: "Item", quantity: 1, unitPrice: 0 }] })} className="text-xs text-emerald-600 font-bold flex items-center gap-1"><Plus className="w-3.5 h-3.5" /> Add Item</button>
+          <div className="border-t pt-3 text-right text-sm font-bold">Total: {inv.currency} {subtotal.toLocaleString()}</div>
+        </div>
       )}
 
-      {showPaywall && (
-        <div className="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 text-center">
-            <Crown className="w-10 h-10 text-amber-400 mx-auto mb-3" />
-            <h3 className="text-xl font-bold text-white mb-2">
-              Upgrade to VoiceBill Pro
-            </h3>
-            <p className="text-sm text-slate-400 mb-5">
-              You have used your {FREE_LIMIT} free invoice downloads. Upgrade to unlock unlimited PDF invoices, remove watermarks, and export monthly tax ledgers.
-            </p>
-
-            <ul className="text-left text-xs text-slate-300 space-y-2 mb-6 bg-slate-950 p-4 rounded-xl border border-slate-800">
-              <li className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" /> Unlimited Voice-to-PDF Invoices
-              </li>
-              <li className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" /> Zero VoiceBill Branding Watermark
-              </li>
-              <li className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" /> Multi-Currency (NGN, USD, GBP, EUR)
-              </li>
-            </ul>
-
-            <button
-              onClick={unlockProDemo}
-              className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm mb-3 transition"
-            >
-              Subscribe — ₦3,500 / month ($5/mo)
-            </button>
-            <button
-              onClick={() => setShowPaywall(false)}
-              className="text-xs text-slate-400 hover:text-white"
-            >
-              Maybe later
-            </button>
+      {paywall && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 p-6 rounded-xl max-w-sm text-center space-y-4">
+            <h2 className="font-bold text-lg">Upgrade to VoiceBill Pro</h2>
+            <p className="text-xs text-slate-400">Unlock unlimited watermark-free PDF invoices.</p>
+            <button onClick={payWithPaystack} className="w-full py-2.5 bg-amber-500 text-slate-950 font-bold rounded-lg text-sm">Subscribe — ₦3,500/mo</button>
+            <button onClick={() => setPaywall(false)} className="text-xs text-slate-400">Close</button>
           </div>
         </div>
       )}
