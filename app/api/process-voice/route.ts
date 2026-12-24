@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
+const groq = new OpenAI({
+  apiKey: process.env.GROQ_API_KEY,
+  baseURL: "https://groq.com",
 });
 
 export async function POST(req: NextRequest) {
@@ -14,9 +15,9 @@ export async function POST(req: NextRequest) {
     let transcript = textInput || "";
 
     if (audioFile) {
-      const transcription = await openai.audio.transcriptions.create({
+      const transcription = await groq.audio.transcriptions.create({
         file: audioFile,
-        model: "whisper-1",
+        model: "whisper-large-v3-turbo",
       });
       transcript = transcription.text;
     }
@@ -28,8 +29,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+    const completion = await groq.chat.completions.create({
+      model: "llama-3.3-70b-versatile",
       response_format: { type: "json_object" },
       messages: [
         {
@@ -69,7 +70,7 @@ Return ONLY valid JSON with this exact schema:
       invoice: parsedData,
     });
   } catch (error: any) {
-    console.error("VoiceBill API Error:", error);
+    console.error("VoiceBill Groq API Error:", error);
     return NextResponse.json(
       { error: error.message || "Failed to process voice note." },
       { status: 500 }
