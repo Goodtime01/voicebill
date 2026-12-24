@@ -13,7 +13,6 @@ export async function POST(req: NextRequest) {
 
     let transcript = textInput || "";
 
-    // 1. Transcribe audio if provided
     if (audioFile) {
       const transcription = await openai.audio.transcriptions.create({
         file: audioFile,
@@ -29,7 +28,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Parse transcript into structured invoice data
     const completion = await openai.chat.completions.create({
       model: "gpt-4o-mini",
       response_format: { type: "json_object" },
